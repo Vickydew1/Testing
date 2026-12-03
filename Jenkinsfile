@@ -1,21 +1,42 @@
-@Library('jenkins-aspm-scans@main') _
-
+// Test branch for accuknox-aspm 3.1.1 (multibranch). Safe to delete.
 pipeline {
-  agent any
-  environment {
-    ACCUKNOX_ENDPOINT = credentials('accuknox-endpoint')
-    ACCUKNOX_LABEL    = credentials('accuknox-label')
-    ACCUKNOX_TOKEN    = credentials('accuknox-token')
-  }
-  stages {
-    stage('Checkout') {
-      steps {
-        checkout scm
-      }
+  agent {
+    kubernetes {
+      cloud 'eks'
+      yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  initContainers:
+    - name: fix-perms
+      image: busybox:1.36
+      command: ["sh", "-c", "chown -R 1000:1000 /cache-cli /cache-tools"]
+      volumeMounts:
+        - {name: ak-cli,   mountPath: /cache-cli}
+        - {name: ak-tools, mountPath: /cache-tools}
+  containers:
+    - name: jnlp
+      image: jenkins/inbound-agent:latest-jdk21
+      resources:
+        requests: {memory: 2Gi}
+        limits:   {memory: 4Gi}
+      volumeMounts:
+        - {name: ak-cli,   mountPath: /home/jenkins/.accuknox}
+        - {name: ak-tools, mountPath: /home/jenkins/.local/bin/accuknox}
+  volumes:
+    - name: ak-cli
+      hostPath: {path: /var/cache/accuknox/cli,   type: DirectoryOrCreate}
+    - name: ak-tools
+      hostPath: {path: /var/cache/accuknox/tools, type: DirectoryOrCreate}
+'''
     }
-    stage('SAST Scan') {
+  }
+  options { timeout(time: 45, unit: 'MINUTES') }
+  stages {
+    stage('AccuKnox') {
       steps {
-        AccuKnoxSAST()
+        accuknoxPipeline scans: 'sast,sca,secret,iac,sbom', label: 'CU', projectName: 'Testing-VD',
+                         qualityGate: false, aiAnalysis: true, softFail: true, keepResults: true
       }
     }
   }
